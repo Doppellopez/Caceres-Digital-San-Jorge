@@ -39,3 +39,19 @@ Wikimedia Commons, resultados de la búsqueda «San Jorge Cáceres» que Jorge i
 | [San Jorge enparantza, Cáceres - Plaza de San Jorge, Cáceres - Tagzania - 1787765976085.jpg](https://commons.wikimedia.org/wiki/File%3ASan_Jorge_enparantza,_C%C3%A1ceres_-_Plaza_de_San_Jorge,_C%C3%A1ceres_-_Tagzania_-_1787765976085.jpg) | Eneko (Tagzania user ID: 19610) | CC BY-SA 4.0 | 2026-08-26 | 1.44 MB, 1773×2364 | `San_Jorge_enparantza_Caceres_-_Plaza_de_San_Jorge_Caceres_-_Tagzania_-_1787765976085.jpg` |
 
 **Aviso de licencia:** CC BY y CC BY-SA obligan a atribuir al autor; CC BY-SA, además, a compartir las obras derivadas con la misma licencia. Las de Zarateman son CC0. *Estatua de San Jorge en Cáceres.jpg* la sube el usuario de Commons Qazrix99 (sin comprobar que sea Jorge). Quedaron sin bajar por el límite de peticiones del servidor (HTTP 429): *Iglesia San Fco Javier.jpg*, *J29 192*, y una de las fotos de Eneko (…675). Las fotos de `Qazrix/Photos` que Jorge aportó (iglesia, escalinata, estatuilla) y las capturas de Google Street View NO se incluyen en el repositorio.
+
+## Plaza de San Jorge: tercera tanda de fotos de Commons (2026-12-04)
+
+Descarga aprobada por Jorge, en `referencias/fotos_plaza/` (SHA-1 igual al publicado por Commons). Sin revisar el contenido. CC BY y CC BY-SA obligan a atribuir; CC BY-SA, además, a compartir las derivadas con la misma licencia.
+
+| Archivo en Commons | Autor | Licencia | Local |
+|---|---|---|---|
+| [J29 192 iglesia San Francisco Javier, Plaza San Jorge.jpg](https://commons.wikimedia.org/wiki/File:J29_192_iglesia_San_Francisco_Javier,_Plaza_San_Jorge.jpg) | Falk2 | CC BY-SA 4.0 | `J29_192_iglesia_San_Francisco_Javier_Plaza_San_Jorge.jpg` |
+| [San Jorge enparantza, Cáceres - Plaza de San Jorge, Cáceres - Tagzania - 1787765975675.jpg](https://commons.wikimedia.org/wiki/File:San_Jorge_enparantza,_C%C3%A1ceres_-_Plaza_de_San_Jorge,_C%C3%A1ceres_-_Tagzania_-_1787765975675.jpg) | Eneko (Tagzania user ID: 19610) | CC BY-SA 4.0 | `San_Jorge_enparantza_Caceres_Plaza_de_San_Jorge_Caceres_Tagzania_1787765975675.jpg` |
+| [Iglesia San Fco Javier.jpg](https://commons.wikimedia.org/wiki/File:Iglesia_San_Fco_Javier.jpg) | Zackds | CC BY-SA 3.0 es | `Iglesia_San_Fco_Javier.jpg` |
+| [Caceres San Jorge plaza San Jorge.jpg](https://commons.wikimedia.org/wiki/File:Caceres_San_Jorge_plaza_San_Jorge.jpg) | sin autor indicado | CC BY-SA 2.5 | `Caceres_San_Jorge_plaza_San_Jorge.jpg` |
+| [Cáceres - Towers of San Francisco Javier.jpg](https://commons.wikimedia.org/wiki/File:C%C3%A1ceres_-_Towers_of_San_Francisco_Javier.jpg) | Benjamin Smith | CC BY-SA 4.0 | `Caceres_Towers_of_San_Francisco_Javier.jpg` |
+| [Iglesia Conventual de San Francisco Javier, Cáceres 02.jpg](https://commons.wikimedia.org/wiki/File:Iglesia_Conventual_de_San_Francisco_Javier,_C%C3%A1ceres_02.jpg) | Millars | CC BY-SA 4.0 | `Iglesia_Conventual_de_San_Francisco_Javier_Caceres_02.jpg` |
+| [Iglesia Conventual de San Francisco Javier, Cáceres 03.jpg](https://commons.wikimedia.org/wiki/File:Iglesia_Conventual_de_San_Francisco_Javier,_C%C3%A1ceres_03.jpg) | Millars | CC BY-SA 4.0 | `Iglesia_Conventual_de_San_Francisco_Javier_Caceres_03.jpg` |
+| [Estatua de San Jorge y el dragón.jpg](https://commons.wikimedia.org/wiki/File:Estatua_de_San_Jorge_y_el_drag%C3%B3n.jpg) | Pedro M. Martínez Corada [www.martinezcorada.es] | CC BY-SA 3.0 es | `Estatua_de_San_Jorge_y_el_dragon.jpg` |
+| [J29 223 Casa de los Becerca.jpg](https://commons.wikimedia.org/wiki/File:J29_223_Casa_de_los_Becerca.jpg) | Falk2 | CC BY-SA 4.0 | `J29_223_Casa_de_los_Becerca.jpg` |
