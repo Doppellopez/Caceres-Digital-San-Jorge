@@ -1,0 +1,118 @@
+diff --git a/Assets/_Qazrix/Scripts/Editor/Z01GargoylePlacer.cs b/Assets/_Qazrix/Scripts/Editor/Z01GargoylePlacer.cs
+index bb25860..3b24cfd 100644
+--- a/Assets/_Qazrix/Scripts/Editor/Z01GargoylePlacer.cs
++++ b/Assets/_Qazrix/Scripts/Editor/Z01GargoylePlacer.cs
+@@ -110,6 +110,9 @@ float Ground(double x, double z) =>
+             int nave = parts.IndexOf(index.At(Concatedral.x, Concatedral.y));
+             if (nave < 0) throw new InvalidOperationException("No hay edificio en el punto de la Concatedral.");
+             List<GargoyleGroup> groups = Groups(spawn, nave);
++            // La Concatedral tiene ahora su propio modelo con sus gárgolas (D82): sin volumen del LiDAR donde colgar las 8 de aquí.
++            if (AssetDatabase.LoadAssetAtPath<TextAsset>(SantaMariaBuilder.DataPath) != null)
++                groups.RemoveAll(g => g.Name == "Concatedral");
+             List<GargoyleSpot> spots = GargoylePlanner.Place(parts, index, Ground, groups,
+                 new HashSet<int>(Z01GeoBuilder.CityWallParts), city.Machicolations);
+ 
+diff --git a/Assets/_Qazrix/Scripts/Editor/Z01GeoBuilder.cs b/Assets/_Qazrix/Scripts/Editor/Z01GeoBuilder.cs
+index 137aea4..b706fcd 100644
+--- a/Assets/_Qazrix/Scripts/Editor/Z01GeoBuilder.cs
++++ b/Assets/_Qazrix/Scripts/Editor/Z01GeoBuilder.cs
+@@ -91,6 +91,10 @@ public static void Build()
+             CityBlocks city = CreateCity(terrain);
+             // Escalinatas de la Plaza Mayor: peldaños donde el relieve solo da una rampa (D44).
+             CreateStairs(terrain);
++            // Iglesia de San Francisco Javier y plaza de San Jorge: modelo propio sobre el solar que se retira de la ciudad (D81).
++            SanJorgeBuilder.Place(city, terrain);
++            // Concatedral de Santa María: modelo propio en lugar del volumen del LiDAR (D82).
++            SantaMariaBuilder.Place(city, terrain);
+ 
+             // --- Zona de juego de prueba en la Plaza Mayor (no es geometría de Cáceres) ---
+             // Se busca un claro de 12 m de radio cerca del punto deseado para no nacer dentro de un edificio.
+@@ -385,6 +389,8 @@ private static CityBlocks CreateCity(Terrain terrain)
+             city.SetDoors(new[] { Qazrix.Gameplay.MapPoints.OldAlcazar }); // puerta del antiguo alcázar: solo se abre con la llave
+             city.SetWallParts(CityWallParts); // murallas: sólidas, sin escalar y con barrera invisible encima
+             city.SetOpenings(FacadeOpeningMaterial.Ensure()); // ventanas y saeteras dibujadas (GEN-003)
++            city.SetClearAreas(AssetDatabase.LoadAssetAtPath<TextAsset>(SanJorgeBuilder.DataPath), // solares con modelo propio: San Jorge (D81)
++                AssetDatabase.LoadAssetAtPath<TextAsset>(SantaMariaBuilder.DataPath)); // y la Concatedral de Santa María (D82)
+             // Fotos de Bujaco y de la Concatedral como textura de su edificio: desactivadas a petición de Jorge (2026-11-24).
+             // Para volver a ponerlas: city.SetFacadePhotos(FacadePhotoMaterial.Photos()); (COM-005, COM-006).
+             city.Build(); // las mallas no se guardan en la escena; hacen falta ahora para la malla de navegación
+diff --git a/Assets/_Qazrix/Scripts/Runtime/World/CityBlocks.cs b/Assets/_Qazrix/Scripts/Runtime/World/CityBlocks.cs
+index dcf6f6d..8bee322 100644
+--- a/Assets/_Qazrix/Scripts/Runtime/World/CityBlocks.cs
++++ b/Assets/_Qazrix/Scripts/Runtime/World/CityBlocks.cs
+@@ -105,6 +105,18 @@ public sealed class FacadePhoto
+         /// <summary>Activa las ventanas y saeteras con ese material; hay que llamar a <see cref="Build"/> después.</summary>
+         public void SetOpenings(Material material) => openingMaterial = material;
+ 
++        /// <summary>
++        /// Datos de los solares con modelo propio (<c>z01_san_jorge.json</c>, <c>z01_santa_maria.json</c>): los volúmenes del LiDAR cuyo centro cae
++        /// bajo ellas no se levantan, porque ahí va el modelo propio. La numeración de edificios no cambia.
++        /// </summary>
++        public void SetClearAreas(params TextAsset[] data) => clearAreaData = data ?? new TextAsset[0];
++
++        /// <summary>Volúmenes del LiDAR retirados por <see cref="SetClearAreas"/> en la última construcción.</summary>
++        public int ExcludedPartCount { get; private set; }
++
++        [SerializeField] private TextAsset[] clearAreaData = new TextAsset[0];
++
++
+         /// <summary>¿Puede el jugador trepar por estos muros? Los edificios sí; los peldaños no.</summary>
+         public bool Climbable
+         {
+@@ -349,7 +361,16 @@ private void BuildFootprints(float start)
+                 Step = roofStep > 0f ? roofStep : float.PositiveInfinity
+             };
+             _parts = BuildingFootprints.Extract(_roofs, _meta.columns, _meta.rows, _meta.cellSize, _meta.localWestX, _meta.localNorthZ, options);
+-            _index = new FootprintIndex(_parts);
++            List<BuildingPart> active = _parts; // los volúmenes que se levantan (la lista completa se conserva por su numeración)
++            ExcludedPartCount = 0;
++            if (clearAreaData != null && clearAreaData.Length > 0)
++            {
++                var clears = new List<Func<double, double, bool>>();
++                foreach (TextAsset asset in clearAreaData) if (asset != null) clears.Add(ClearAreas.Parse(asset.text));
++                active = _parts.FindAll(p => !clears.Exists(c => c(p.Centre.X, p.Centre.Z)));
++                ExcludedPartCount = _parts.Count - active.Count;
++            }
++            _index = new FootprintIndex(active);
+ 
+             float fallback = lowest - 20f;
+             Func<double, double, float> ground = (x, z) => terrain != null
+@@ -384,7 +405,7 @@ private void BuildFootprints(float start)
+                 if (id >= 0 && id < _parts.Count && !wallList.Contains(_parts[id])) wallList.Add(_parts[id]);
+             WallPartCount = wallList.Count;
+             var wallSet = new HashSet<BuildingPart>(wallList);
+-            List<BuildingPart> mainParts = wallSet.Count == 0 ? _parts : _parts.FindAll(p => !wallSet.Contains(p));
++            List<BuildingPart> mainParts = wallSet.Count == 0 ? active : active.FindAll(p => !wallSet.Contains(p));
+ 
+             _doors.Clear();
+             foreach (Vector2 point in doorPoints)
+@@ -442,13 +463,13 @@ private void BuildFootprints(float start)
+             var towerRules = new FacadeOpeningRules();
+             var machicolationRules = new MachicolationRules();
+             List<Machicolation> machicolations = withMachicolations
+-                ? MachicolationPlanner.Place(_parts, _index, ground, towerRules, machicolationRules)
++                ? MachicolationPlanner.Place(active, _index, ground, towerRules, machicolationRules)
+                 : new List<Machicolation>();
+             MachicolationCount = machicolations.Count;
+             _machicolations = machicolations;
+ 
+             // Sin ventanas dibujadas sobre las paredes que ya llevan la foto (la foto tiene las suyas).
+-            var partsWithoutPhoto = _parts.FindAll(part => !photoParts.ContainsKey(part));
++            var partsWithoutPhoto = active.FindAll(part => !photoParts.ContainsKey(part));
+             if (openingMaterial != null && terrain != null)
+             {
+                 List<FacadeOpening> openings = FootprintOpenings.Place(partsWithoutPhoto, ground, towerRules, 3.0, machicolations, machicolationRules);
+diff --git a/Assets/_Qazrix/Tests/PlayMode/GargoyleSceneTests.cs b/Assets/_Qazrix/Tests/PlayMode/GargoyleSceneTests.cs
+index 85a7994..55ae682 100644
+--- a/Assets/_Qazrix/Tests/PlayMode/GargoyleSceneTests.cs
++++ b/Assets/_Qazrix/Tests/PlayMode/GargoyleSceneTests.cs
+@@ -25,7 +25,8 @@ public IEnumerator EveryGargoyleHangsFromACityWall()
+             GameObject root = GameObject.Find("Gargolas"), city = GameObject.Find("Ciudad");
+             Assert.IsNotNull(root, "la escena no tiene gárgolas");
+             GargoyleInfo[] gargoyles = root.GetComponentsInChildren<GargoyleInfo>();
+-            Assert.AreEqual(23, gargoyles.Length);
++            // 23 menos las 8 de la Concatedral, que ahora lleva su modelo propio con sus gárgolas (D82).
++            Assert.AreEqual(15, gargoyles.Length);
+ 
+             foreach (GargoyleInfo g in gargoyles)
+             {

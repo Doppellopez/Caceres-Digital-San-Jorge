@@ -1,0 +1,582 @@
+"""San Jorge, paso 7: estatuilla de San Jorge y su hornacina, a partir de la foto de Jorge (sobre el paso 6).
+
+Foto de Jorge (la hornacina del muro de la escalera, sin metadatos de autor): San Jorge a caballo, el caballo
+encabritado mirando a la izquierda, el santo con yelmo, peto y capa alzando un brazo con la espada rota, y el
+dragon tumbado debajo con las fauces abiertas, sobre un zocalo de granito dentro de un hueco de sillares.
+Escala supuesta: 1 px = 1 mm (estatuilla de ~1,1 m de alto, hueco de ~1,1 m de ancho); NO hay una medida
+real. Se modela con capsulas y elipsoides (sin los detalles de armadura, riendas ni escamas). Posicion:
+Jorge dio 39.47376406, -6.37027146 (E 726201,8 N 4372654,2), que cae a x=3,4 e y=-13,5 del modelo, es decir
+3,4 m a un lado del eje de la fachada y 4,5 m delante del muro; la hornacina de la foto esta en el eje, asi que
+se deja en el eje del muro de la escalera (diferencia dentro del error de un punto marcado a mano).
+
+Uso (desde la raiz del proyecto; antes sj04_texturas.py):
+    blender -b --factory-startup -P herramientas/sj07_estatuilla.py
+Guarda blender/san_jorge_fotos.blend y renders en renders/san_jorge_fotos/.
+"""
+import math
+from pathlib import Path
+
+import bmesh
+import bpy
+from mathutils import Matrix, Vector
+
+RAIZ = Path(__file__).resolve().parents[1]
+DESTINO = RAIZ / "blender" / "san_jorge_fotos.blend"
+SALIDA = RAIZ / "renders" / "san_jorge_fotos"
+
+# --- parametros (estimados) ---------------------------------------------------
+ANCHO, TORRE, CUERPO = 20.5, 6.6, 7.3
+ALTO_TORRE, ALTO_FRONT, ALTO_CHAPITEL = 28.2, 20.9, 3.0
+PROF_TORRE, PROF_PORTADA = 6.6, 1.4
+NAVE_L, NAVE_ALTO, NAVE_CUMBRERA = 38.0, 18.7, 20.8
+MURO_Y = -9.0                           # plano del muro de la terraza
+import numpy as np                      # noqa: E402
+
+ORIGEN_E, ORIGEN_N, COTA_REF = 726189.9868201963, 4372743.045037453, 440.0
+E_ORIGEN, N_ORIGEN, COTA_TERRAZA = 726198.05, 4372640.76, 450.8      # centro del plano de la fachada
+ROT = math.radians(150.0)           # -Y del modelo -> NNE (0,5; 0,866)
+_d = np.load(RAIZ / "datos" / "locales" / "casco_lidar.npz")
+CUB, SUELO = _d["cubierta"].astype(float), _d["suelo"].astype(float)       # cotas menos 440
+VE0, VN0, VANCHO, VALTO = _d["ventana"]
+
+
+def a_mundo(x, y):
+    """Coordenadas del modelo -> ETRS89 UTM29N."""
+    c, sn = math.cos(ROT), math.sin(ROT)
+    return E_ORIGEN + c * x - sn * y, N_ORIGEN + sn * x + c * y
+
+
+def mdt(x, y):
+    """Cota local del MDT02 (0 = terraza) en un punto del modelo, bilinear sobre la rejilla de 2 m."""
+    e, n = a_mundo(x, y)
+    f = min(max((VN0 + VALTO - n) / 2.0, 0), SUELO.shape[0] - 1.0001)
+    c = min(max((e - VE0) / 2.0, 0), SUELO.shape[1] - 1.0001)
+    i, j = int(f), int(c)
+    u, v = c - j, f - i
+    z = ((SUELO[i, j] * (1 - u) + SUELO[i, j + 1] * u) * (1 - v)
+         + (SUELO[i + 1, j] * (1 - u) + SUELO[i + 1, j + 1] * u) * v)
+    return float(z) + COTA_REF - COTA_TERRAZA
+
+
+PLAZA = round(mdt(0.0, -16.5), 2)       # cota de la plaza al pie de la escalera, medida en el MDT
+print("PLAZA", PLAZA)
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+escena = bpy.context.scene
+
+
+TEX = RAIZ / "texturas" / "san_jorge"
+
+
+def material(nombre, rgb, rug=0.9, metal=0.0):
+    m = bpy.data.materials.new(nombre)
+    m.use_nodes = True
+    bsdf = m.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (*rgb, 1)
+    bsdf.inputs["Roughness"].default_value = rug
+    bsdf.inputs["Metallic"].default_value = metal
+    return m
+
+
+def material_tex(nombre, archivo, escala_m, rug=0.9, relieve=0.35):
+    """Imagen en proyeccion de caja sobre coordenadas de objeto; el lado de la imagen mide escala_m."""
+    m = bpy.data.materials.new(nombre)
+    m.use_nodes = True
+    nt = m.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    bsdf.inputs["Roughness"].default_value = rug
+    coord = nt.nodes.new("ShaderNodeTexCoord")
+    mapa = nt.nodes.new("ShaderNodeMapping")
+    mapa.inputs["Scale"].default_value = (1 / escala_m,) * 3
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    img = bpy.data.images.load(str(TEX / archivo))
+    tex.image, tex.projection, tex.projection_blend = img, "BOX", 0.15
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = relieve
+    bump.inputs["Distance"].default_value = 0.03
+    nt.links.new(coord.outputs["Object"], mapa.inputs["Vector"])
+    nt.links.new(mapa.outputs["Vector"], tex.inputs["Vector"])
+    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(tex.outputs["Color"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    return m
+
+
+M = {
+    "cal": material_tex("SJ_cal_blanca", "cal_color.png", 2.5, 0.95, 0.15),
+    "piedra": material_tex("SJ_silleria", "silleria_color.png", 3.0, 0.85, 0.5),
+    "mamp": material_tex("SJ_mamposteria", "mamposteria_color.png", 3.0, 0.95, 0.8),
+    "teja": material_tex("SJ_teja", "teja_color.png", 2.0, 0.8, 0.8),
+    "pizarra": material("SJ_chapitel", (0.22, 0.20, 0.19), 0.6),
+    "madera": material_tex("SJ_puerta", "madera_color.png", 2.0, 0.7, 0.3),
+    "suelo": material_tex("SJ_granito_plaza", "granito_plaza_color.png", 3.0, 0.8, 0.4),
+    "tierra": material("SJ_terreno_seco", (0.27, 0.22, 0.16), 1.0),
+    "vidrio": material("SJ_vidrio_oscuro", (0.03, 0.04, 0.05), 0.1),
+    "hierro": material("SJ_hierro", (0.02, 0.02, 0.02), 0.5, 0.8),
+    "bronce": material("SJ_bronce", (0.07, 0.075, 0.06), 0.5, 0.45),
+}
+
+
+def objeto(nombre, bm, mat):
+    me = bpy.data.meshes.new(nombre)
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.append(M[mat])
+    o = bpy.data.objects.new(nombre, me)
+    escena.collection.objects.link(o)
+    return o
+
+
+def cajas(nombre, lista, mat):
+    """lista de (x0,x1,y0,y1,z0,z1)."""
+    bm = bmesh.new()
+    for x0, x1, y0, y1, z0, z1 in lista:
+        bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation(
+            ((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)) @ Matrix.Diagonal(
+            (x1 - x0, y1 - y0, z1 - z0, 1)))
+    return objeto(nombre, bm, mat)
+
+
+def prisma_gable(nombre, x0, x1, y0, y1, zb, zc, mat):
+    """Tejado a dos aguas con cumbrera paralela a Y."""
+    bm = bmesh.new()
+    xm = (x0 + x1) / 2
+    v = [bm.verts.new(p) for p in ((x0, y0, zb), (x1, y0, zb), (x1, y1, zb), (x0, y1, zb),
+                                   (xm, y0, zc), (xm, y1, zc))]
+    for c in ((0, 1, 4), (3, 5, 2), (0, 4, 5, 3), (1, 2, 5, 4), (0, 3, 2, 1)):
+        bm.faces.new([v[i] for i in c])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return objeto(nombre, bm, mat)
+
+
+def piramide(nombre, cx, cy, lado, zb, zc, mat):
+    bm = bmesh.new()
+    h = lado / 2
+    base = [bm.verts.new((cx + sx * h, cy + sy * h, zb)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    cima = bm.verts.new((cx, cy, zc))
+    bm.faces.new(base[::-1])
+    for i in range(4):
+        bm.faces.new((base[i], base[(i + 1) % 4], cima))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return objeto(nombre, bm, mat)
+
+
+def frontispicio(nombre, x0, x1, y0, y1, zb, zc, mat):
+    return prisma_gable(nombre, x0, x1, y0, y1, zb, zc, mat)
+
+
+# --- plaza y terraza ----------------------------------------------------------
+cajas("SJ_terraza", [(-24, 24, MURO_Y + 1.0, 3, PLAZA, 0.0)], "suelo")
+cajas("SJ_muro_terraza", [(-24, 24, MURO_Y, MURO_Y + 1.0, PLAZA, 0.0)], "mamp")
+# escalera central (12 peldanos de 0,2 m) hasta un rellano, y muro con hornacina hasta la terraza
+RELLANO = PLAZA + 2.4
+cajas("SJ_escalera_central", [(-7.0, 7.0, MURO_Y - 6.6 + k * 0.3, MURO_Y - 3.0, PLAZA, PLAZA + 0.2 * (k + 1))
+                              for k in range(12)], "piedra")
+cajas("SJ_rellano", [(-7.0, 7.0, MURO_Y - 3.0, MURO_Y + 0.5, PLAZA, RELLANO)], "piedra")
+cajas("SJ_hornacina", [(-1.0, 1.0, MURO_Y - 0.15, MURO_Y + 0.5, RELLANO + 0.35, RELLANO + 2.5)], "piedra")
+# escaleras laterales (rectas, paralelas a la fachada) del rellano a la terraza, peldanos de 0,17 m
+lat = []
+NLAT = int(math.ceil(-RELLANO / 0.17))
+CONTRA = -RELLANO / NLAT
+for lado in (-1, 1):
+    for k in range(NLAT):
+        x0 = lado * (7.0 + k * 0.5)
+        lat.append((min(x0, x0 + lado * 0.5), max(x0, x0 + lado * 0.5),
+                    MURO_Y - 2.5, MURO_Y, PLAZA, RELLANO + CONTRA * (k + 1)))
+cajas("SJ_escaleras_laterales", lat, "piedra")
+# balaustres de remate de la terraza (pilares de granito)
+pil = [(x - 0.2, x + 0.2, MURO_Y + 0.4, MURO_Y + 0.8, 0.0, 1.1) for x in range(-23, 24, 3)]
+cajas("SJ_pilares_terraza", pil, "piedra")
+
+# --- fachada ------------------------------------------------------------------
+xi, xd = -ANCHO / 2, ANCHO / 2
+torres = [(xi, xi + TORRE, 0, PROF_TORRE, -8.0, ALTO_TORRE), (xd - TORRE, xd, 0, PROF_TORRE, -8.0, ALTO_TORRE)]
+cajas("SJ_torres", torres, "cal")
+cajas("SJ_cuerpo_central", [(-CUERPO / 2, CUERPO / 2, 0, PROF_TORRE, -8.0, ALTO_FRONT - 2.0)], "piedra")
+cajas("SJ_portada", [(-CUERPO / 2, CUERPO / 2, -PROF_PORTADA, 0, 0.0, ALTO_FRONT - 3.0)], "piedra")
+frontispicio("SJ_frontispicio", -CUERPO / 2 - 0.3, CUERPO / 2 + 0.3, -PROF_PORTADA, 0.6, ALTO_FRONT - 3.0,
+             ALTO_FRONT, "piedra")
+for lado, cx in (("O", xi + TORRE / 2), ("E", xd - TORRE / 2)):
+    piramide(f"SJ_chapitel_{lado}", cx, PROF_TORRE / 2, TORRE + 0.4, ALTO_TORRE,
+             ALTO_TORRE + ALTO_CHAPITEL, "pizarra")
+# esquinales de piedra (a tizon y soga) en los cuatro cantos frontales de las torres
+esq = []
+for xs in (xi, xi + TORRE, xd - TORRE, xd):
+    for k in range(int(ALTO_TORRE / 0.6)):
+        largo = 0.9 if k % 2 == 0 else 0.5
+        x0 = xs - 0.45 if xs in (xi, xi + TORRE) and xs == xi else xs - largo / 2
+        esq.append((xs - largo / 2, xs + largo / 2, -0.05, 0.25, k * 0.6, k * 0.6 + 0.5))
+cajas("SJ_esquinales", esq, "piedra")
+# --- vanos y detalles --------------------------------------------------------
+def caja_bm(bm, x0, x1, y0, y1, z0, z1):
+    bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation(
+        ((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)) @ Matrix.Diagonal((x1 - x0, y1 - y0, z1 - z0, 1)))
+
+
+def cil_bm(bm, eje, c, r, largo, seg=32):
+    rot = {"z": Matrix.Identity(4), "y": Matrix.Rotation(math.pi / 2, 4, "X"),
+           "x": Matrix.Rotation(math.pi / 2, 4, "Y")}[eje]
+    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=seg, radius1=r, radius2=r,
+                          depth=largo, matrix=Matrix.Translation(c) @ rot)
+
+
+def arco_bm(bm, eje, c, w, z0, zs, p0, p1):
+    """Hueco con medio punto: lateral centrado en c, de z0 a zs mas el semicirculo; p0..p1 en la normal."""
+    if eje == "y":
+        caja_bm(bm, c - w / 2, c + w / 2, p0, p1, z0, zs)
+        cil_bm(bm, "y", (c, (p0 + p1) / 2, zs), w / 2, p1 - p0)
+    else:
+        caja_bm(bm, p0, p1, c - w / 2, c + w / 2, z0, zs)
+        cil_bm(bm, "x", ((p0 + p1) / 2, c, zs), w / 2, p1 - p0)
+
+
+def cortar(nombre_obj, bm_cut):
+    obj = bpy.data.objects[nombre_obj]
+    me = bpy.data.meshes.new("corte")
+    bm_cut.to_mesh(me)
+    bm_cut.free()
+    cut = bpy.data.objects.new("corte", me)
+    escena.collection.objects.link(cut)
+    mod = obj.modifiers.new("hueco", "BOOLEAN")
+    mod.operation, mod.solver, mod.object = "DIFFERENCE", "EXACT", cut
+    mod.use_self = True                      # el cortador junta varios solidos que se solapan
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.object.modifier_apply(modifier="hueco")
+    obj.select_set(False)
+    bpy.data.objects.remove(cut)
+    bpy.data.meshes.remove(me)
+
+
+def solido(nombre, mat, f):
+    bm = bmesh.new()
+    f(bm)
+    return objeto(nombre, bm, mat)
+
+
+def lado_x(xs, sx, prof):
+    """Intervalo en X de un hueco de profundidad prof en la cara lateral x=xs (sx=+1 si mira a +X)."""
+    return (xs - prof, xs + 0.1) if sx > 0 else (xs - 0.1, xs + prof)
+
+
+CX = (-(ANCHO - TORRE) / 2, (ANCHO - TORRE) / 2)             # ejes de las torres
+YT = PROF_TORRE / 2
+ZV = (10.0, 14.0, 18.0)                                       # cotas de las ventanillas
+bm = bmesh.new()
+for cx in CX:
+    for z in ZV:
+        caja_bm(bm, cx - 0.25, cx + 0.25, -0.1, 0.5, z, z + 0.8)                      # frente
+        for sx in (-1, 1):
+            x0_, x1_ = lado_x(cx + sx * TORRE / 2, sx, 0.5)
+            caja_bm(bm, x0_, x1_, YT - 0.25, YT + 0.25, z, z + 0.8)                   # laterales
+    caja_bm(bm, cx - TORRE / 2 + 1.0, cx + TORRE / 2 - 1.0, 1.0, PROF_TORRE - 1.0, 22.0, 27.0)   # camara
+    arco_bm(bm, "y", cx, 1.6, 22.8, 25.4, -0.1, 1.2)                                     # arco frontal
+    for sx in (-1, 1):
+        x0_, x1_ = lado_x(cx + sx * TORRE / 2, sx, 1.2)
+        arco_bm(bm, "x", YT, 1.6, 22.8, 25.4, x0_, x1_)                                  # arcos laterales
+cortar("SJ_torres", bm)
+solido("SJ_campanas", "bronce", lambda b: [caja_bm(b, cx - 0.35, cx + 0.35, YT - 0.35, YT + 0.35, 23.0, 24.2)
+                                             for cx in CX])
+solido("SJ_vidrios_torres", "vidrio", lambda b: [caja_bm(b, cx - 0.25, cx + 0.25, 0.45, 0.5, z, z + 0.8)
+                                                   for cx in CX for z in ZV])
+
+# portada: puerta en arco, hornacina del santo, ventana del coro y ojo de buey del frontispicio
+y0 = -PROF_PORTADA
+bm = bmesh.new()
+arco_bm(bm, "y", 0.0, 2.3, 0.0, 3.0, y0 - 0.1, y0 + 0.6)                  # puerta
+arco_bm(bm, "y", 0.0, 1.0, 7.2, 8.4, y0 - 0.1, y0 + 0.35)                 # hornacina del santo
+caja_bm(bm, -0.65, 0.65, y0 - 0.1, y0 + 0.5, 12.0, 14.4)                  # ventana del coro
+cortar("SJ_portada", bm)
+bm = bmesh.new()
+cil_bm(bm, "y", (0.0, (y0 + 0.6) / 2, 19.0), 0.55, 0.6 - y0 + 0.2)       # ojo de buey
+cortar("SJ_frontispicio", bm)
+solido("SJ_puerta", "madera", lambda b: arco_bm(b, "y", 0.0, 2.3, 0.0, 3.0, y0 + 0.5, y0 + 0.58))
+solido("SJ_santo", "piedra", lambda b: caja_bm(b, -0.25, 0.25, y0 + 0.05, y0 + 0.3, 7.2, 8.9))
+solido("SJ_vidrio_coro", "vidrio", lambda b: caja_bm(b, -0.6, 0.6, y0 + 0.45, y0 + 0.5, 12.05, 14.35))
+solido("SJ_vidrio_ojo", "vidrio", lambda b: cil_bm(b, "y", (0.0, y0 + 0.5, 19.0), 0.5, 0.05))
+
+
+def decoracion(b):
+    for sg in (-1, 1):
+        for x in (1.75, 2.6):
+            caja_bm(b, sg * x - 0.32, sg * x + 0.32, y0 - 0.45, y0 + 0.05, 0.0, 0.5)         # basa
+            cil_bm(b, "z", (sg * x, y0 - 0.2, 2.9), 0.21, 4.9)                                 # fuste
+            caja_bm(b, sg * x - 0.3, sg * x + 0.3, y0 - 0.45, y0 + 0.05, 5.3, 5.6)           # capitel
+        caja_bm(b, sg * 3.6 - 0.2, sg * 3.6 + 0.2, y0 - 0.15, y0 + 0.05, 0.0, 10.7)         # pilastra
+    caja_bm(b, -3.95, 3.95, y0 - 0.55, y0 + 0.05, 5.6, 6.1)                                  # cornisa baja
+    caja_bm(b, -4.1, 4.1, y0 - 0.6, y0 + 0.1, 10.7, 11.15)                                   # cornisa del coro
+    caja_bm(b, -1.0, 1.0, y0 - 0.15, y0 + 0.05, 14.4, 14.7)                                  # dintel ventana
+    caja_bm(b, -0.9, 0.9, y0 - 0.2, y0 + 0.05, 7.0, 7.2)                                     # repisa del santo
+    caja_bm(b, -0.08, 0.08, -0.35, -0.2, 20.9, 22.2)                                         # cruz
+    caja_bm(b, -0.4, 0.4, -0.35, -0.2, 21.5, 21.65)
+
+
+solido("SJ_portada_decoracion", "piedra", decoracion)
+
+# terraza: barandilla de hierro y hornacina del muro con bronce
+solido("SJ_barandilla", "hierro", lambda b: [caja_bm(b, -23.0, 23.0, MURO_Y + 0.58, MURO_Y + 0.62, z, z + 0.04)
+                                              for z in (0.2, 0.95)])
+# hornacina del muro: hueco de 1,1 x 1,7 m en el marco y en el muro, zocalo de granito y estatuilla
+bm = bmesh.new()
+caja_bm(bm, -0.55, 0.55, MURO_Y - 0.25, MURO_Y + 0.45, RELLANO + 0.5, RELLANO + 2.2)
+cortar("SJ_hornacina", bm)
+bm = bmesh.new()
+caja_bm(bm, -0.55, 0.55, MURO_Y - 0.25, MURO_Y + 0.45, RELLANO + 0.5, RELLANO + 2.2)
+cortar("SJ_muro_terraza", bm)
+solido("SJ_hornacina_zocalo", "piedra", lambda b: caja_bm(b, -0.43, 0.43, MURO_Y - 0.05, MURO_Y + 0.4,
+                                                           RELLANO + 0.5, RELLANO + 0.6))
+
+K = 0.001                                   # metros por pixel de la foto (supuesto)
+X0, YC, ZB = 0.0, MURO_Y + 0.22, RELLANO + 0.6
+
+
+def P(px, py, w=0.0):
+    """Pixel de la foto (px, py) y profundidad w (hacia el espectador) -> coordenadas del modelo."""
+    return Vector((X0 + (px - 920) * K, YC - w, ZB + (1370 - py) * K))
+
+
+def capsula(b, p0, p1, r0, r1=None, w0=0.0, w1=None, seg=12):
+    r1 = r0 if r1 is None else r1
+    w1 = w0 if w1 is None else w1
+    A, B = P(*p0, w0), P(*p1, w1)
+    d = B - A
+    if d.length > 1e-6:
+        rot = Vector((0, 0, 1)).rotation_difference(d.normalized()).to_matrix().to_4x4()
+        bmesh.ops.create_cone(b, cap_ends=True, cap_tris=False, segments=seg, radius1=r0 * K, radius2=r1 * K,
+                              depth=d.length, matrix=Matrix.Translation((A + B) / 2) @ rot)
+    for C, r in ((A, r0), (B, r1)):
+        bmesh.ops.create_icosphere(b, subdivisions=2, radius=r * K, matrix=Matrix.Translation(C))
+
+
+def elipsoide(b, c, rx, ry, rz, w=0.0, giro=0.0):
+    m = Matrix.Translation(P(*c, w)) @ Matrix.Rotation(giro, 4, "Y") @ Matrix.Diagonal((rx * K, ry * K, rz * K, 1))
+    bmesh.ops.create_icosphere(b, subdivisions=3, radius=1.0, matrix=m)
+
+
+def estatuilla(b):
+    # caballo: grupa, tronco, cuello, cabeza, cuatro patas y cola
+    elipsoide(b, (1230, 1000), 170, 150, 170)
+    capsula(b, (1230, 1000), (850, 820), 150, 130)
+    capsula(b, (840, 800), (800, 520), 95, 70)
+    capsula(b, (810, 520), (690, 535), 62, 38)                                     # cabeza
+    capsula(b, (760, 480), (790, 440), 30, 18)                                     # orejas
+    capsula(b, (780, 840), (570, 825), 42, 34, 0.05)                               # brazo alzado delantero
+    capsula(b, (570, 825), (560, 1000), 34, 28, 0.05)
+    elipsoide(b, (565, 1020), 34, 30, 30, 0.05)                                    # casco
+    capsula(b, (820, 870), (680, 900), 36, 30, -0.07)                              # otra pata delantera
+    capsula(b, (680, 900), (655, 1070), 30, 25, -0.07)
+    capsula(b, (1250, 1050), (1230, 1170), 55, 40, 0.06)                           # patas traseras
+    capsula(b, (1230, 1170), (1165, 1300), 40, 26, 0.06)
+    capsula(b, (1300, 1020), (1290, 1140), 50, 36, -0.07)
+    capsula(b, (1290, 1140), (1240, 1290), 36, 24, -0.07)
+    capsula(b, (1330, 900), (1365, 990), 30, 24)                                   # cola
+    capsula(b, (1365, 990), (1340, 1080), 24, 20)
+    capsula(b, (1340, 1080), (1385, 1110), 20, 26)
+    # jinete: tronco, yelmo, brazo con la espada rota, otro brazo, capa y piernas
+    capsula(b, (990, 640), (960, 800), 78, 70)
+    elipsoide(b, (990, 435), 68, 72, 70)
+    capsula(b, (950, 580), (885, 345), 30, 26)
+    elipsoide(b, (880, 345), 32, 32, 32)
+    capsula(b, (880, 335), (905, 265), 10, 7)
+    capsula(b, (1060, 650), (1050, 760), 42, 34, 0.04)
+    capsula(b, (1050, 760), (960, 740), 32, 28, 0.04)
+    capsula(b, (1070, 620), (1230, 850), 38, 26, -0.06)                            # capa
+    capsula(b, (960, 820), (900, 900), 58, 46)                                      # muslo
+    capsula(b, (900, 900), (905, 1110), 44, 34)                                     # pierna
+    capsula(b, (905, 1120), (835, 1150), 30, 22)                                    # pie
+    capsula(b, (1100, 880), (960, 830), 46, 40, -0.03)                              # silla
+    # dragon tumbado: cuerpo, cola, cuello, cabeza con fauces y lanza clavada
+    capsula(b, (1100, 1300), (700, 1280), 58, 50)
+    capsula(b, (1100, 1300), (1190, 1320), 48, 30)
+    capsula(b, (700, 1280), (545, 1245), 48, 40)
+    capsula(b, (550, 1250), (470, 1245), 46, 34)
+    capsula(b, (545, 1225), (470, 1150), 28, 14)
+    capsula(b, (640, 1200), (655, 1100), 7, 5)
+    caja_bm(b, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) if False else None
+
+
+est = solido("SJ_san_jorge_estatuilla", "bronce", estatuilla)
+for pol in est.data.polygons:
+    pol.use_smooth = True
+# sin subdivision: sobre capsulas solapadas da un aspecto de globos
+
+# --- nave ---------------------------------------------------------------------
+cajas("SJ_nave_muros", [(-ANCHO / 2 + TORRE - 0.01, ANCHO / 2 - TORRE + 0.01, PROF_TORRE - 0.02, NAVE_L, -8.0, NAVE_ALTO),
+                        (-ANCHO / 2, -ANCHO / 2 + TORRE, PROF_TORRE - 0.02, NAVE_L, -8.0, NAVE_ALTO),
+                        (ANCHO / 2 - TORRE, ANCHO / 2, PROF_TORRE - 0.02, NAVE_L, -8.0, NAVE_ALTO)], "cal")
+prisma_gable("SJ_nave_tejado", -ANCHO / 2 - 0.3, ANCHO / 2 + 0.3, PROF_TORRE, NAVE_L + 0.3,
+             NAVE_ALTO, NAVE_CUMBRERA, "teja")
+
+# crucero (cubierta a 475 m) y linterna (478 m), a unos 18 m de la fachada, segun el LiDAR
+yc = PROF_TORRE + 14.0
+cajas("SJ_crucero", [(-5.5, 5.5, yc - 4.5, yc + 4.5, NAVE_CUMBRERA - 1.0, 24.2)], "cal")
+cajas("SJ_linterna", [(-1.6, 1.6, yc - 1.6, yc + 1.6, 24.2, 27.2)], "cal")
+
+# --- terreno y pavimento de la plaza (sin edificios) -------------------------------
+def suave(t):
+    t = min(max(t, 0.0), 1.0)
+    return t * t * (3 - 2 * t)
+
+
+XS = np.arange(-60, 61)
+YS = np.arange(-75, 46)
+ancho_x = len(XS)
+zt = np.zeros((len(YS), ancho_x))
+for iy, y in enumerate(YS):
+    for ix, x in enumerate(XS):
+        zm = mdt(float(x), float(y))
+        dist = math.hypot(max(abs(x) - 30.0, 0.0), max(y + 14.0, 0.0, -50.0 - y))
+        z = PLAZA + (zm - PLAZA) * suave(dist / 14.0)
+        if abs(x) < 24.5 and MURO_Y + 1.0 > y > MURO_Y - 1.0 or abs(x) < 24.5 and -8.0 < y < 3.5:
+            z = min(z, -0.4)               # bajo la terraza de la iglesia
+        zt[iy, ix] = z
+
+# zona abierta (sin cubierta LiDAR) conectada con la plaza
+nf, nc = len(YS) - 1, ancho_x - 1
+libre = np.zeros((nf, nc), bool)
+for iy in range(nf):
+    for ix in range(nc):
+        e, n = a_mundo(XS[ix] + 0.5, YS[iy] + 0.5)
+        i, j = int(VN0 + VALTO - n), int(e - VE0)
+        libre[iy, ix] = not (0 <= i < CUB.shape[0] and 0 <= j < CUB.shape[1]) or np.isnan(CUB[i, j])
+from collections import deque       # noqa: E402
+pav = np.zeros_like(libre)
+ini = (int(-30 - YS[0]), int(0 - XS[0]))
+cola = deque([ini])
+pav[ini] = True
+while cola:
+    iy, ix = cola.popleft()
+    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        a, b = iy + dy, ix + dx
+        if 0 <= a < nf and 0 <= b < nc and libre[a, b] and not pav[a, b]:
+            pav[a, b] = True
+            cola.append((a, b))
+for _ in range(4):                  # filtro de mayoria 5x5: bordes limpios, sin dientes de 1 m
+    q = np.pad(pav.astype(int), 2)
+    suma = sum(q[2 + dy:2 + dy + nf, 2 + dx:2 + dx + nc] for dy in range(-2, 3) for dx in range(-2, 3))
+    pav = suma >= 13
+print("PAVIMENTO m2", int(pav.sum()), "de", nf * nc, "(libre", int(libre.sum()), ")")
+
+verts = [(float(x), float(y), float(zt[iy, ix])) for iy, y in enumerate(YS) for ix, x in enumerate(XS)]
+caras, mats = [], []
+for iy in range(nf):
+    for ix in range(nc):
+        a = iy * ancho_x + ix
+        caras.append((a, a + 1, a + ancho_x + 1, a + ancho_x))
+        mats.append(0 if pav[iy, ix] else 1)
+# faldon de 4 m alrededor, para que el borde no quede en el aire
+borde = ([(iy * ancho_x) for iy in range(len(YS))][::-1] + [(len(YS) - 1) * ancho_x + ix for ix in range(ancho_x)]
+         + [iy * ancho_x + ancho_x - 1 for iy in range(len(YS) - 1, -1, -1)] + [ix for ix in range(ancho_x - 1, -1, -1)])
+base_i = len(verts)
+for v in borde:
+    verts.append((verts[v][0], verts[v][1], verts[v][2] - 4.0))
+for k in range(len(borde)):
+    k2 = (k + 1) % len(borde)
+    caras.append((borde[k], borde[k2], base_i + k2, base_i + k))
+    mats.append(1)
+me = bpy.data.meshes.new("SJ_terreno_MDT02")
+me.from_pydata(verts, [], caras)
+me.materials.append(M["suelo"])
+me.materials.append(M["tierra"])
+me.update()
+me.polygons.foreach_set("material_index", np.array(mats, np.int32))
+bmt = bmesh.new()
+bmt.from_mesh(me)
+bmesh.ops.recalc_face_normals(bmt, faces=bmt.faces)
+bmt.to_mesh(me)
+bmt.free()
+terr = bpy.data.objects.new("SJ_terreno_MDT02", me)
+escena.collection.objects.link(terr)
+
+# --- georreferencia: mismo sistema local que santa_maria.blend ----------------
+raiz = bpy.data.objects.new("SJ_iglesia_San_Francisco_Javier", None)
+escena.collection.objects.link(raiz)
+raiz.location = (E_ORIGEN - ORIGEN_E, N_ORIGEN - ORIGEN_N, COTA_TERRAZA - COTA_REF)
+raiz.rotation_euler = (0, 0, ROT)
+for o in list(escena.objects):
+    if o is not raiz:
+        o.parent = raiz
+
+# --- escena -------------------------------------------------------------------
+escena.render.engine = "CYCLES"
+escena.cycles.device, escena.cycles.samples = "CPU", 24
+escena.render.resolution_x, escena.render.resolution_y = 1600, 1000
+sol_d = bpy.data.lights.new("Sol_SJ", "SUN")
+sol_d.energy = 4.0
+sol = bpy.data.objects.new("Sol_SJ", sol_d)
+sol.rotation_euler = (math.radians(55), 0, math.radians(35))
+escena.collection.objects.link(sol)
+mundo = bpy.data.worlds.new("Cielo_SJ")
+mundo.use_nodes = True
+mundo.node_tree.nodes["Background"].inputs[0].default_value = (0.45, 0.62, 0.9, 1)
+escena.world = mundo
+cd = bpy.data.cameras.new("CAM_SJ")
+cam = bpy.data.objects.new("CAM_SJ", cd)
+escena.collection.objects.link(cam)
+escena.camera = cam
+cd.lens = 28
+SALIDA.mkdir(parents=True, exist_ok=True)
+
+
+def foto(nombre, desde, hacia):
+    d, h = Vector(desde), Vector(hacia)
+    cam.location = d
+    cam.rotation_euler = (h - d).to_track_quat("-Z", "Y").to_euler()
+    escena.render.filepath = str(SALIDA / f"{nombre}.png")
+    bpy.ops.render.render(write_still=True)
+
+
+bpy.context.view_layer.update()
+R = Matrix.Rotation(ROT, 4, "Z")
+
+
+def mundo_(p):
+    return raiz.matrix_world @ Vector(p)
+
+
+foto("pie_frente", mundo_((0, -40, PLAZA + 1.7)), mundo_((0, 0, 12)))
+foto("pie_diagonal", mundo_((-28, -34, PLAZA + 1.7)), mundo_((0, 0, 12)))
+foto("aerea_NE", mundo_((55, -45, 40)), mundo_((0, 12, 8)))
+foto("aerea_SO", mundo_((-40, 60, 45)), mundo_((0, 12, 8)))
+cd.lens = 40
+foto("estatuilla_frente", mundo_((0, MURO_Y - 3.2, RELLANO + 1.5)), mundo_((0, MURO_Y, RELLANO + 1.5)))
+cd.lens = 70
+foto("estatuilla_cerca", mundo_((0.6, MURO_Y - 2.2, RELLANO + 1.7)), mundo_((0, MURO_Y, RELLANO + 1.45)))
+cd.lens = 28
+foto("plaza_aerea", mundo_((-75, -95, 50)), mundo_((0, -25, 0)))
+foto("plaza_pie", mundo_((22, -58, PLAZA + 1.7)), mundo_((-4, -10, 4)))
+cd.type, cd.ortho_scale, cd.clip_end = "ORTHO", 130.0, 1000.0
+cam.location = mundo_((0, -25, 120))
+cam.rotation_euler = (0, 0, ROT)
+escena.render.resolution_x, escena.render.resolution_y = 1300, 1300
+escena.render.filepath = str(SALIDA / "plaza_cenital.png")
+bpy.ops.render.render(write_still=True)
+cd.type = "PERSP"
+escena.render.resolution_x, escena.render.resolution_y = 1600, 1000
+
+# --- comprobacion contra el LiDAR: cota de cubierta del modelo en cada celda dentro de la planta
+import numpy as np
+dg = bpy.context.evaluated_depsgraph_get()
+d = np.load(RAIZ / "datos" / "locales" / "casco_lidar.npz")
+cub = d["cubierta"].astype(float)
+e0, n0, _, alto = d["ventana"]
+difs = []
+inv = raiz.matrix_world.inverted()
+for i in range(cub.shape[0]):
+    for j in range(cub.shape[1]):
+        if np.isnan(cub[i, j]):
+            continue
+        x, y = e0 + j + 0.5 - ORIGEN_E, n0 + alto - i - 0.5 - ORIGEN_N
+        q = inv @ Vector((x, y, 0.0))
+        if -9.5 < q.x < 9.5 and 1.0 < q.y < 34.0:          # dentro de la nave
+            ok, p, _, _, ob, _ = escena.ray_cast(dg, Vector((x, y, 80.0)), Vector((0, 0, -1)))
+            if ok and ob.name.startswith(("SJ_nave", "SJ_crucero", "SJ_linterna", "SJ_torres", "SJ_chapitel")):
+                difs.append(p.z - cub[i, j])
+difs = np.array(difs)
+print("COMPARACION_LIDAR celdas", len(difs), "mediana", round(float(np.median(difs)), 2),
+      "abs_mediana", round(float(np.median(np.abs(difs))), 2), "p10/p90",
+      round(float(np.percentile(difs, 10)), 2), round(float(np.percentile(difs, 90)), 2))
+bpy.ops.wm.save_as_mainfile(filepath=str(DESTINO), compress=True)
+bpy.ops.file.make_paths_relative()                      # texturas relativas al .blend
+bpy.ops.wm.save_as_mainfile(filepath=str(DESTINO), compress=True)
+print("OK", DESTINO)
